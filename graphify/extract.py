@@ -12763,6 +12763,21 @@ _CPP_HEADER_MARKERS = (
 )
 
 
+def _is_foundation_enum_header(head: bytes) -> bool:
+    """Recognize headers containing only Foundation enum typedefs and directives."""
+    # Splice continuations first so a macro definition or line comment cannot
+    # expose a fake typedef. Leave mixed C headers with their existing parser.
+    text = head.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    text = text.replace(b"\\\n", b"")
+    text = re.sub(rb"/\*.*?\*/|//[^\n]*", b" ", text, flags=re.DOTALL)
+    text = re.sub(rb"^[ \t]*#[^\n]*", b"", text, flags=re.MULTILINE)
+    return re.fullmatch(
+        rb"\s*(?:typedef\s+NS_(?:ENUM|OPTIONS|CLOSED_ENUM)\s*"
+        rb"\(\s*\w+(?:\s+\w+)*\s*,\s*\w+\s*\)\s*\{[^{}]*\}\s*;\s*)+",
+        text,
+    ) is not None
+
+
 def _is_objc_source(path: Path) -> bool:
     """Whether a `.m` file is Objective-C rather than MATLAB/Octave (#1702).
 
@@ -12835,6 +12850,10 @@ def _get_extractor(path: Path, *, sniff_headers: bool = True) -> Any | None:
             return _DISPATCH.get(".h")
         head = _sniff_head(path)
         if _is_objc_header(path, head):
+            return extract_objc
+        # Check the complete enum-only shape before the raw C++ markers,
+        # which can also occur in prose inside a header comment.
+        if b"NS_" in head and _is_foundation_enum_header(head):
             return extract_objc
         # A C++ class header routed to extract_c loses the class entirely (the C
         # grammar has no class_specifier). Reroute to extract_cpp (#1547).
